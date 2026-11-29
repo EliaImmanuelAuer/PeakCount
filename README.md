@@ -261,7 +261,24 @@ runs entirely on the GPU. Like `torch.optim.Adam`, it supports `weight_decay`
 In float64 it matches `torch.optim.Adam` to within about 1e-9 after 200
 training steps. In float32, small rounding differences grow during training,
 so the weights end up slightly different. On the UHD 620 the optimizer step
-takes about 9 ms instead of 23 ms. There is no separate evaluation set.
+takes about 9 ms instead of 23 ms.
+
+**Memory leak on DirectML.** `torch-directml` keeps about 2–16 KB of memory
+every time an operation receives a Python number it has not seen before (for
+example `add_(alpha=...)` or `addcdiv_(value=...)`), and passing the number as
+a small tensor leaks as well. Schedule-Free's averaging weight changes in every
+step, so the first attempt at the
+[2400-epoch run](#2400-epochs-with-schedule-free-adamw) grew by about 148 KB
+per step until Windows ran out of memory after epoch 1069 (20 GB). Adam's bias
+corrections leaked during the first ~36,000 steps (about 6 GB). Both optimizers
+now pass only constant numbers to operations and compute everything that
+changes per step on the GPU in float32 (DirectML has no usable float64): the
+bias corrections from running products βᵗ, the warmup learning rate from a step
+counter, and Schedule-Free's weight sum with Kahan summation. Plain float32
+summation would be 0.5% too small after 480,000 steps; with Kahan the error
+stays below 2e-7. Memory now stays flat, and epochs take as long as before.
+
+There is no separate evaluation set.
 Because every function is new, the training accuracy already shows how well
 the model handles unseen functions.
 
@@ -307,10 +324,12 @@ num_peaks = logits.argmax(dim=1)      # predicted peak count per function
 - [x] Training run
 - [x] Evaluation
 
-**Best result so far:** the 600-epoch Schedule-Free AdamW model trained with
-cubic warps ([`runs/2026-11-26_03-17-17/`](runs/2026-11-26_03-17-17/)) has an
-error of only **0.0469%** (24 of 51,200) on the cubic test set (seed 12345,
+**Best result so far:** the 2400-epoch Schedule-Free AdamW model trained with
+cubic warps ([`runs/2026-11-29_11-38-36/`](runs/2026-11-29_11-38-36/)) has an
+error of only **0.0234%** (12 of 51,200) on the cubic test set (seed 12345,
 minimum knot distance 0.05) and makes no error on the quadratic test set. See
+[2400 epochs with Schedule-Free AdamW](#2400-epochs-with-schedule-free-adamw).
+The 600-epoch model before it had 0.0469% (24 errors); see
 [600 epochs with Schedule-Free AdamW](#600-epochs-with-schedule-free-adamw-quadratic-vs-cubic-warp).
 
 The first full training run (50 epochs on the UHD 620, about 9.5 minutes)
@@ -785,6 +804,69 @@ the averaging in x is directly visible. Adam behaves much like y; on the cubic
 task both stay clearly above x. Runs:
 [`runs/2026-11-25_22-08-32/`](runs/2026-11-25_22-08-32/) (quadratic),
 [`runs/2026-11-26_03-17-17/`](runs/2026-11-26_03-17-17/) (cubic).
+
+### 2400 epochs with Schedule-Free AdamW
+
+One run of 2400 epochs with Schedule-Free AdamW (lr 2.5e-3, warmup over 5% of
+the steps = 24,000 steps or 120 epochs) and the current defaults (cubic warp,
+minimum knot distance 0.05). After every epoch, x was scored on the same fixed
+set of 12,800 functions as in the 600-epoch runs (`FIXED_EVAL_VERSIONS =
+("x",)`); y and z were not scored. The run took 8.3 hours (11.1 s per epoch).
+A first attempt died of memory exhaustion after epoch 1069; see
+[Optimizer](#optimizer).
+
+The final x on the two test sets of 51,200 functions used above, compared with
+the 600-epoch Schedule-Free cubic model:
+
+| Model | Cubic test set: loss | Cubic test set: error | Quadratic test set: loss | Quadratic test set: error |
+|---|---|---|---|---|
+| SF x, 2400 epochs | 0.000652 | **0.0234% (12)** | 0.000004 | 0.0000% (0) |
+| SF x, 600 epochs | 0.001581 | 0.0469% (24) | 0.000026 | 0.0000% (0) |
+
+x on the fixed set of 12,800 functions (one error = 0.0078%):
+
+| Epochs | Mean loss | Mean errors per epoch | Fewest errors |
+|---|---|---|---|
+| 201–400 | 0.00190 | 6.8 | 3 |
+| 401–600 | 0.00058 | 1.8 | 0 |
+| 801–1000 | 0.00030 | 1.3 | 0 |
+| 1001–1200 | 0.00024 | 0.67 | 0 |
+| 1401–1600 | 0.00051 | 1.9 | 1 |
+| 1801–2000 | 0.00033 | 2.0 | 2 |
+| 2201–2400 | 0.00043 | 1.7 | 1 |
+
+- **Half the errors on the cubic test set.** The 2400-epoch model makes 12
+  instead of 24 errors (McNemar z = +2.27, p ≈ 0.02: 4 wrong for both, 20 only
+  with the 600-epoch model, 8 only with the 2400-epoch model). The remaining 12
+  are 8 missed low peaks (rise < 0.03), 3 high edges counted as peaks and 1 flat
+  top (label ≠ counted peaks). The two runs also differ in warmup (120 vs 30
+  epochs, since it is 5% of all steps), so the gain can't be credited to the
+  length alone.
+- **No gain after about epoch 1100.** x was best in epochs 1001–1200 (lowest
+  loss 0.000174 at epoch 1051); all 115 epochs without an error lie between
+  epochs 535 and 1160. Afterwards x had at least one error in every epoch (2 in
+1,051 of the 1,240 epochs, at most 4), although the
+  training loss kept falling slowly (median 0.0023 in epochs 1001–1200, 0.0015
+  in epochs 2001–2200). Only the final x was saved, so the best epochs can't be
+  checked on the test sets.
+- **Runs with the same settings differ by about a factor of 2.** The first
+  attempt (same settings, stopped at epoch 1069) had a fixed-set loss of 0.00108
+  (5 errors) at epoch 600 and 0.00041 (2 errors) at epoch 1000; this run had
+  0.00051 (1) and 0.00022 (0). The only difference was float32 rounding in the
+  optimizer, which early training amplifies.
+- **x shrugs off a spike.** At epoch 2317 the training loss (scored with y)
+  jumped from 0.001 to 0.41 and the training error to 1%. x stayed at one error
+  on the fixed set, and its loss rose only from 0.00031 to 0.00038 over the
+  following epochs.
+- **Memory stayed flat** at 782 MB for the whole run, after the leak fix.
+
+Chart: [`comparisons/schedule_free_2400.png`](comparisons/schedule_free_2400.png),
+fixed-set loss (left) and error rate (right) of x of both Schedule-Free cubic
+runs and of the 600-epoch Adam cubic run. Epochs without an error are drawn as
+one error (0.0078%). Runs:
+[`runs/2026-11-29_11-38-36/`](runs/2026-11-29_11-38-36/) (2400 epochs),
+[`runs/2026-11-26_03-17-17/`](runs/2026-11-26_03-17-17/) (600 epochs),
+[`runs/2026-11-25_03-00-28/`](runs/2026-11-25_03-00-28/) (Adam).
 
 ## Feature visualizations
 
