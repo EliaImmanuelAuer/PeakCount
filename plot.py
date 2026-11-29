@@ -339,8 +339,10 @@ def plot_tuples(params: list, losses: list[float], num_samples: int, png_path: P
         fig.savefig(png_path, facecolor=SURFACE, bbox_inches="tight", pad_inches=0.25)
 
 
-def plot_fixed_eval(curves: list[tuple], png_path: Path, title: str) -> None:
+def plot_fixed_eval(curves: list[tuple], png_path: Path, title: str,
+                    panels: tuple[str, ...] = ("loss", "error")) -> None:
     """Loss (left) and error rate (right) per epoch on the fixed evaluation set, for up to 6 curves.
+    panels: which of the two panels to draw, in this order (e.g. ("loss",) for the loss alone).
 
     curves: (run dir, version, legend label, short label for the line ends[, source, colour slot]);
     version "" reads fixed_loss / fixed_accuracy, "x" reads fixed_loss_x / fixed_accuracy_x, and so on
@@ -351,6 +353,8 @@ def plot_fixed_eval(curves: list[tuple], png_path: Path, title: str) -> None:
     """
     if not 1 <= len(curves) <= len(RUN_COLORS):
         raise ValueError(f"can draw 1 to {len(RUN_COLORS)} curves, got {len(curves)}")
+    if not panels or len(set(panels)) != len(panels) or not set(panels) <= {"loss", "error"}:
+        raise ValueError(f"panels must be 'loss' and/or 'error', each at most once, not {panels!r}")
     data = []
     for k, curve in enumerate(curves):
         run_dir, version, label, short = curve[:4]
@@ -369,21 +373,24 @@ def plot_fixed_eval(curves: list[tuple], png_path: Path, title: str) -> None:
                          color=color, source=source))
 
     with rc_context(RC):
-        fig = Figure(figsize=(11, 4.8), dpi=150, facecolor=SURFACE)
-        ax_loss, ax_err = fig.subplots(1, 2)
+        fig = Figure(figsize=(11 if len(panels) == 2 else 7.5, 4.8), dpi=150, facecolor=SURFACE)
+        axes = fig.subplots(1, len(panels), squeeze=False)[0]
         handles = []
         for d in data:
             style = dict(color=d["color"], linewidth=1.5 if d["source"] == "fixed" else 1.1,
                          linestyle="-" if d["source"] == "fixed" else (0, (4, 2)),
                          solid_capstyle="round", solid_joinstyle="round")
-            (line,) = ax_loss.plot(d["epochs"], d["loss"], **style,
-                                   label=f"{d['label']}  ·  final loss {d['loss'][-1]:.3g}, "
-                                         f"error {100 * d['final_error']:.3g}%")
-            ax_err.plot(d["epochs"], d["error"], **style)
-            handles.append(line)
+            for k, (ax, key) in enumerate(zip(axes, panels)):
+                final = f"final loss {d['loss'][-1]:.3g}" + (
+                    f", error {100 * d['final_error']:.3g}%" if "error" in panels else "")
+                (line,) = ax.plot(d["epochs"], d[key], **style, label=f"{d['label']}  ·  {final}")
+                if k == 0:
+                    handles.append(line)
 
-        for ax, key, fmt, ylabel in ((ax_loss, "loss", plain_decimal, "Loss (cross-entropy, log scale)"),
-                                     (ax_err, "error", plain_percent, "Error rate 1 − accuracy (log scale)")):
+        panel_specs = {"loss": (plain_decimal, "Loss (cross-entropy, log scale)"),
+                       "error": (plain_percent, "Error rate 1 − accuracy (log scale)")}
+        for ax, key in zip(axes, panels):
+            fmt, ylabel = panel_specs[key]
             lo, hi = decade_range([v for d in data for v in d[key]])
             ax.set_yscale("log")
             ax.set_ylim(10.0**lo, 10.0**hi)
@@ -426,15 +433,18 @@ def plot_fixed_eval(curves: list[tuple], png_path: Path, title: str) -> None:
             what = (f"solid: the same {fixed_n:,} fixed functions after every epoch  ·  " if fixed_n else "") +                 "dashed: the epoch's training batches, each scored before its update"
         else:
             what = f"the same {fixed_n:,} functions after every epoch"
-        fig.text(0.06, 0.905, what + "  ·  runs " + ", ".join(runs), ha="left", fontsize=9,
+        fig.text(0.06, 0.905, what + ("  ·  run " if len(runs) == 1 else "  ·  runs ") + ", ".join(runs),
+                 ha="left", fontsize=9,
                  color=TEXT_SECONDARY)
-        legend = ax_loss.legend(handles=handles, loc="lower left", bbox_to_anchor=(0, 1.01),
-                                ncol=2, frameon=False, borderaxespad=0, handlelength=1.6,
-                                columnspacing=2.0)
+        ncol = 2 if len(panels) == 2 else 1
+        legend = axes[0].legend(handles=handles, loc="lower left", bbox_to_anchor=(0, 1.01),
+                                ncol=ncol, frameon=False, borderaxespad=0,
+                                handlelength=1.6, columnspacing=2.0)
         for text in legend.get_texts():
             text.set_color(TEXT_SECONDARY)
-        fig.subplots_adjust(left=0.06, right=0.94, top=0.72 if len(data) <= 4 else 0.68, bottom=0.12,
-                            wspace=0.32)
+        legend_rows = math.ceil(len(data) / ncol)
+        top = 0.78 if legend_rows == 1 else (0.72 if legend_rows == 2 else 0.68)
+        fig.subplots_adjust(left=0.06, right=0.94, top=top, bottom=0.12, wspace=0.32)
         fig.savefig(png_path, facecolor=SURFACE, bbox_inches="tight", pad_inches=0.25)
 
 
