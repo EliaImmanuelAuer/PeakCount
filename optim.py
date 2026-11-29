@@ -9,11 +9,41 @@ torch.optim.Adam (L2 weight decay added to the gradient, optional AMSGrad).
 ScheduleFreeAdamW: Schedule-Free AdamW (Defazio et al., "The Road Less Scheduled",
 2024), following the simplified reference implementation of Meta's `schedulefree`
 package (AdamWScheduleFreeReference), with the same defaults.
+
+Per-step scalars: torch-directml leaks memory (about 2-16 KB per call) whenever an op
+receives a Python scalar it has not seen before, e.g. add_(alpha=...) or
+addcdiv_(value=...) with a learning rate or bias correction that changes every step;
+uploading the value as a small tensor leaks as well. Both optimizers therefore pass
+only constant Python scalars (betas, eps, base learning rate, ...) to ops, and compute
+everything that changes per step (bias corrections, warmup learning rate, averaging
+weights) on the GPU in float32 from 0-dim tensors kept per parameter group. The bias
+corrections 1 - beta^t keep beta^t as a running product (the subtraction is exact in
+float32 while beta^t >= 1/2, and the correction reaches exactly 1 once beta^t underflows
+the float32 spacing; the recurrence q <- beta * q + (1 - beta) instead settles 3e-5
+below 1); Schedule-Free's running weight sum uses Kahan summation, since plain float32
+summation drifts (about 0.5% after 480,000 steps).
+DirectML has no usable float64. Those counters advance once per step() for the whole
+group, so all parameters of a group are expected to get gradients together.
 """
 
-import math
-
 import torch
+
+
+def _group_scalars(group: dict, device, initial: dict[str, float]) -> dict:
+    """The group's 0-dim float32 tensors for per-step scalars, created with the given initial values on first
+    use. They are made with zeros().add_(), not torch.full(): on DirectML, ops on torch.full scalars can fail
+    ("Falscher Parameter")."""
+    if "_scalars" not in group:
+        group["_scalars"] = {name: torch.zeros((), device=device).add_(value) for name, value in initial.items()}
+    return group["_scalars"]
+
+
+def _kahan_add(total: torch.Tensor, compensation: torch.Tensor, value: torch.Tensor) -> None:
+    """total += value in place, with Kahan's compensated summation (compensation holds the lost low bits)."""
+    corrected = value - compensation
+    new_total = total + corrected
+    compensation.copy_((new_total - total) - corrected)
+    total.copy_(new_total)
 
 
 class Adam(torch.optim.Optimizer):
@@ -52,10 +82,18 @@ class Adam(torch.optim.Optimizer):
             eps = group["eps"]
             weight_decay = group["weight_decay"]
             amsgrad = group["amsgrad"]
+            params = [p for p in group["params"] if p.grad is not None]
+            if not params:
+                continue
 
-            for param in group["params"]:
-                if param.grad is None:
-                    continue
+            # Bias corrections 1 - beta^t as GPU tensors (see the module docstring).
+            s = _group_scalars(group, params[0].device, {"beta1_power": 1.0, "beta2_power": 1.0})
+            s["beta1_power"].mul_(beta1)  # beta1^t
+            s["beta2_power"].mul_(beta2)
+            neg_step_size = (1.0 - s["beta1_power"]).reciprocal_().mul_(-lr)  # -lr / bias_correction1
+            bias_correction2_sqrt = (1.0 - s["beta2_power"]).sqrt_()
+
+            for param in params:
                 grad = param.grad
                 if grad.is_sparse:
                     raise RuntimeError("Adam does not support sparse gradients")
@@ -71,7 +109,6 @@ class Adam(torch.optim.Optimizer):
                         )
 
                 state["step"] += 1
-                step = state["step"]
                 exp_avg = state["exp_avg"]
                 exp_avg_sq = state["exp_avg_sq"]
 
@@ -83,9 +120,6 @@ class Adam(torch.optim.Optimizer):
                 # Second moment.
                 exp_avg_sq.mul_(beta2).addcmul_(grad, grad, value=1.0 - beta2)
 
-                bias_correction1 = 1.0 - beta1**step
-                bias_correction2_sqrt = math.sqrt(1.0 - beta2**step)
-
                 if amsgrad:
                     max_exp_avg_sq = state["max_exp_avg_sq"]
                     torch.maximum(max_exp_avg_sq, exp_avg_sq, out=max_exp_avg_sq)
@@ -93,7 +127,8 @@ class Adam(torch.optim.Optimizer):
                 else:
                     denom = (exp_avg_sq.sqrt() / bias_correction2_sqrt).add_(eps)
 
-                param.addcdiv_(exp_avg, denom, value=-lr / bias_correction1)
+                # param -= lr / bias_correction1 * exp_avg / denom
+                param.addcdiv_(exp_avg * neg_step_size, denom)
 
         return loss
 
@@ -121,9 +156,7 @@ class ScheduleFreeAdamW(torch.optim.Optimizer):
         defaults = dict(lr=lr, betas=betas, eps=eps, weight_decay=weight_decay,
                         warmup_steps=warmup_steps, weight_lr_power=weight_lr_power)
         super().__init__(params, defaults)
-        self.step_count = 0
-        self.lr_max = 0.0
-        self.weight_sum = 0.0
+        self.step_count = 0  # warmup, largest lr and weight sum live on the GPU (see the module docstring)
         self.train_mode = True  # the model starts with y = x = z = the initial weights
 
     @torch.no_grad()
@@ -157,21 +190,34 @@ class ScheduleFreeAdamW(torch.optim.Optimizer):
             with torch.enable_grad():
                 loss = closure()
 
-        k = self.step_count
         for group in self.param_groups:
             beta1, beta2 = group["betas"]
             eps = group["eps"]
             warmup = group["warmup_steps"]
-            lr = group["lr"] * ((k + 1) / warmup if k < warmup else 1.0)
-            self.lr_max = max(self.lr_max, lr)
-            weight = self.lr_max ** group["weight_lr_power"]
-            self.weight_sum += weight
-            average_weight = weight / self.weight_sum if self.weight_sum > 0 else 0.0
-            bias_correction2 = 1.0 - beta2 ** (k + 1)
+            power = group["weight_lr_power"]
+            params = [p for p in group["params"] if p.grad is not None]
+            if not params:
+                continue
 
-            for p in group["params"]:
-                if p.grad is None:
-                    continue
+            # Per-step scalars as GPU tensors (see the module docstring).
+            s = _group_scalars(group, params[0].device, {"step": 0.0, "lr_max": 0.0, "weight_sum": 0.0,
+                                                         "weight_compensation": 0.0, "beta2_power": 1.0})
+            s["step"].add_(1.0)  # t = 1, 2, ... (exact in float32 up to 2^24 steps)
+            if warmup > 0:
+                lr = (s["step"] / warmup).clamp_(max=1.0).mul_(group["lr"])
+            else:
+                lr = torch.zeros_like(s["step"]).add_(group["lr"])
+            s["lr_max"].copy_(torch.maximum(s["lr_max"], lr))
+            weight = s["lr_max"] * s["lr_max"] if power == 2.0 else s["lr_max"].pow(power)
+            _kahan_add(s["weight_sum"], s["weight_compensation"], weight)
+            # weight / weight_sum, and 0 while weight_sum is 0 (then weight is 0 too)
+            average_weight = weight / s["weight_sum"].clamp(min=torch.finfo(torch.float32).tiny)
+            keep_weight = 1.0 - average_weight
+            s["beta2_power"].mul_(beta2)  # beta2^t
+            inv_bias_correction2 = (1.0 - s["beta2_power"]).reciprocal_()
+            neg_lr = -lr
+
+            for p in params:
                 grad = p.grad
                 state = self.state[p]
                 if not state:
@@ -182,16 +228,16 @@ class ScheduleFreeAdamW(torch.optim.Optimizer):
                 z, x, y, exp_avg_sq = state["z"], state["x"], state["y"], state["exp_avg_sq"]
 
                 if group["weight_decay"] != 0.0:
-                    z.sub_(y, alpha=lr * group["weight_decay"])  # decoupled decay at y
+                    z.addcmul_(y, lr, value=-group["weight_decay"])  # decoupled decay at y: z -= lr * wd * y
 
                 exp_avg_sq.mul_(beta2).addcmul_(grad, grad, value=1.0 - beta2)
-                denom = (exp_avg_sq / bias_correction2).sqrt_().add_(eps)
-                z.addcdiv_(grad, denom, value=-lr)
+                denom = (exp_avg_sq * inv_bias_correction2).sqrt_().add_(eps)
+                z.addcdiv_(grad * neg_lr, denom)  # z -= lr * grad / denom
 
                 # x: weighted running average of z; y: the next gradient point.
-                x.mul_(1.0 - average_weight).add_(z, alpha=average_weight)
+                x.mul_(keep_weight).addcmul_(z, average_weight)
                 y.copy_(x * beta1 + z * (1.0 - beta1))
                 p.copy_(y)
 
-        self.step_count = k + 1
+        self.step_count += 1
         return loss
