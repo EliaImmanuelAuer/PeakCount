@@ -863,7 +863,9 @@ x on the fixed set of 12,800 functions (one error = 0.0078%):
 Chart: [`comparisons/schedule_free_2400.png`](comparisons/schedule_free_2400.png),
 fixed-set loss (left) and error rate (right) of x of both Schedule-Free cubic
 runs and of the 600-epoch Adam cubic run. Epochs without an error are drawn as
-one error (0.0078%). Runs:
+one error (0.0078%). The fixed-set loss of x of the 2400-epoch run alone:
+[`comparisons/schedule_free_2400_loss.png`](comparisons/schedule_free_2400_loss.png).
+Runs:
 [`runs/2026-11-29_11-38-36/`](runs/2026-11-29_11-38-36/) (2400 epochs),
 [`runs/2026-11-26_03-17-17/`](runs/2026-11-26_03-17-17/) (600 epochs),
 [`runs/2026-11-25_03-00-28/`](runs/2026-11-25_03-00-28/) (Adam).
