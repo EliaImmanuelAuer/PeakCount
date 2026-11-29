@@ -51,10 +51,11 @@ ADVERSARY_COPIES = 1     # adversarial: tuples per extrema pattern (10 patterns)
 EVAL_FUNCTIONS = 12_800  # loss_guided, adversarial: uniform functions scored after each epoch
 # If set, the same FIXED_EVAL_FUNCTIONS uniform functions (drawn once with FIXED_EVAL_SEED, separate
 # from the training data and the usual seed-12345 test set) are scored after every epoch, so their
-# curves contain no sampling noise between epochs. For schedule_free_adamw, x, y and z are scored
-# separately. Adds columns to log.csv; the time it takes is not counted in "seconds". None = off.
+# curves contain no sampling noise between epochs. For schedule_free_adamw, the weight versions in
+# FIXED_EVAL_VERSIONS (x, y and/or z) are scored separately. Adds columns to log.csv; the time it takes is not counted in "seconds". None = off.
 FIXED_EVAL_FUNCTIONS = None
 FIXED_EVAL_SEED = 2026
+FIXED_EVAL_VERSIONS = ("x", "y", "z")  # schedule_free_adamw: which weight versions to score on the fixed set
 # If True (uniform sampler only), every training batch is also scored just before its update, and the
 # epoch means go to log.csv: for schedule_free_adamw with x, y and z (columns train_loss_x,
 # train_accuracy_x, ...; the y values equal the training log's own loss and accuracy), otherwise with
@@ -124,7 +125,9 @@ def main() -> None:
         fixed_f, fixed_y = generate_batch(FIXED_EVAL_FUNCTIONS, NUM_SAMPLES,
                                           np.random.default_rng(FIXED_EVAL_SEED))
         fixed_set = (torch.from_numpy(fixed_f), torch.from_numpy(fixed_y))
-        fixed_versions = ["x", "y", "z"] if schedule_free else [""]
+        fixed_versions = list(FIXED_EVAL_VERSIONS) if schedule_free else [""]
+        if not fixed_versions or not set(fixed_versions) <= {"x", "y", "z"}:
+            raise ValueError(f"FIXED_EVAL_VERSIONS must be a non-empty subset of x, y, z, not {FIXED_EVAL_VERSIONS!r}")
         fixed_model = copy.deepcopy(model)  # holds the weights being scored (no RNG use)
     fixed_columns = [f"fixed_{m}{'_' + v if v else ''}" for v in fixed_versions for m in ("loss", "accuracy")]
     score_versions = (["x", "y", "z"] if schedule_free else [""]) if BATCH_SCORES else []
@@ -164,6 +167,7 @@ def main() -> None:
         "eval_functions": EVAL_FUNCTIONS if guided or adversarial else None,
         "fixed_eval_functions": FIXED_EVAL_FUNCTIONS,
         "fixed_eval_seed": FIXED_EVAL_SEED if FIXED_EVAL_FUNCTIONS is not None else None,
+        "fixed_eval_versions": fixed_versions if schedule_free and FIXED_EVAL_FUNCTIONS is not None else None,
         "batch_scores": BATCH_SCORES,
     }
     (run_dir / "config.json").write_text(json.dumps(config, indent=2) + "\n")
