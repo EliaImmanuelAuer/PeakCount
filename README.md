@@ -73,9 +73,36 @@ Each function is built from **knots**:
    its neighbours.
 
    Since 2026-11-25, neighbouring knots (edges included) keep a horizontal and a
-   vertical distance of at least `MIN_KNOT_DISTANCE = 0.05` before warping. The
-   knots are drawn from the distribution above conditioned on these distances,
-   which is exactly what rejection sampling would give, but without rejection:
+   vertical distance of at least `MIN_KNOT_DISTANCE = 0.05`.
+
+   **After warping (default since 2026-11-30, `MIN_DISTANCE_AFTER_WARP = True`).**
+   The distances are measured where the network sees them, after step 5:
+   horizontally between the knots' positions in x (`pre⁻¹` of the knot
+   positions), vertically between their warped values. This uses rejection
+   sampling: all parameters of the function (knot positions, knot values, both
+   warps) are drawn as without a minimum distance and redrawn until the
+   distances hold; the class and the extrema pattern stay. The result is the
+   plain distribution conditioned on the distances, so warps that squeeze
+   strongly become rarer. Positions in x need the inverse of `pre`: closed form
+   for the quadratic warp, interpolation for the Shavgulidze warp, and for the
+   cubic warp a 4,097-point grid that brackets each knot, refined by bisection
+   only when the bracket can't decide (it agreed with exact bisection in 200,000
+   test cases). Share of accepted draws with the cubic warp:
+
+   | Pattern | `P`, `V` | none | `VP`, `PV` | `VPV`, `PVP` | `VPVP`, `PVPV` | `VPVPV` |
+   |---|---|---|---|---|---|---|
+   | Accepted | 76% | 51% | 53–54% | 33% | 17% | 8% |
+
+   On average a function needs 3.4 draws. A batch of 64 takes 23 ms instead of
+   7 ms to generate, and on the UHD 620 a training epoch takes about 20 s instead
+   of 11 s. The loss-guided and adversarial samplers support only the distance
+   before warping.
+
+   **Before warping (2026-11-25 to 2026-11-29, `MIN_DISTANCE_AFTER_WARP = False`).**
+   The knots are drawn from the distribution above conditioned on the distances
+   before warping, which is exactly what rejection sampling would give, but
+   without rejection. The warps can then still squeeze two knots together, down
+   to a peak rise of a few thousandths:
    - Horizontally, `k` sorted uniform points in `[0, 1 − (k+1)·0.05]` are
      shifted by `0.05, 0.10, …, k·0.05`.
    - Vertically, peak and valley bands are already `1/3` apart, so only pairs
@@ -134,7 +161,7 @@ instead of one sample above both neighbours. On the 51,200 test functions
 the label for this many functions, split into peaks that are really not
 visible and flat tops:
 
-| | No minimum distance | Minimum distance 0.05 |
+| | No minimum distance | Minimum distance 0.05 (before warping) |
 |---|---|---|
 | Quadratic warp | 11 (4 not visible, 7 flat tops) | 4 (0 not visible, 4 flat tops) |
 | Cubic warp | 37 (15 not visible, 22 flat tops) | 21 (0 not visible, 21 flat tops) |
@@ -175,7 +202,8 @@ Each run gets its own folder, named after its start time:
 runs/<date>_<time>/
   config.json training settings (epochs, functions per epoch, batch size,
               learning rate, optimizer, momentum, sf_warmup_steps, seed, warp,
-              min_knot_distance, shavgulidze_sigma, shavgulidze_terms, num_samples,
+              min_knot_distance, min_distance_after_warp, shavgulidze_sigma,
+              shavgulidze_terms, num_samples,
               channels, loss, focal_gamma, ohem_pool, sampler,
               pool_factor, predictor_lr, adversary_lr, eval_functions,
               fixed_eval_functions, fixed_eval_seed, batch_scores)

@@ -91,6 +91,9 @@ def main() -> None:
     adversarial = SAMPLER == "adversarial"
     if (guided or adversarial) and data.WARP == "shavgulidze":
         raise ValueError(f"the {SAMPLER} sampler does not support WARP = 'shavgulidze' yet")
+    if (guided or adversarial) and data.MIN_KNOT_DISTANCE > 0 and data.MIN_DISTANCE_AFTER_WARP:
+        raise ValueError(f"the {SAMPLER} sampler supports the minimum knot distance only before warping; "
+                         "set data.MIN_DISTANCE_AFTER_WARP = False")
     if BATCH_SCORES and (guided or adversarial or OHEM_POOL is not None):
         raise ValueError("BATCH_SCORES works only with the uniform sampler and without OHEM")
     if (guided or adversarial) and OHEM_POOL is not None:
@@ -152,6 +155,7 @@ def main() -> None:
         "seed": SEED,
         "warp": data.WARP,
         "min_knot_distance": data.MIN_KNOT_DISTANCE,
+        "min_distance_after_warp": data.MIN_DISTANCE_AFTER_WARP if data.MIN_KNOT_DISTANCE > 0 else None,
         "shavgulidze_sigma": data.SHAVGULIDZE_SIGMA if data.WARP == "shavgulidze" else None,
         "shavgulidze_terms": data.SHAVGULIDZE_TERMS if data.WARP == "shavgulidze" else None,
         "num_samples": NUM_SAMPLES,

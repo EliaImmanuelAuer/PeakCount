@@ -62,6 +62,9 @@ class LossGuidedSampler:
                  pool_factor: int, learning_rate: float):
         if data.WARP == "shavgulidze":
             raise ValueError("the loss-guided sampler does not support WARP = 'shavgulidze' yet")
+        if data.MIN_KNOT_DISTANCE > 0 and data.MIN_DISTANCE_AFTER_WARP:
+            raise ValueError("the loss-guided sampler supports the minimum knot distance only before "
+                             "warping; set data.MIN_DISTANCE_AFTER_WARP = False")
         self.x = np.linspace(0.0, 1.0, num_samples)
         self.device = device
         self.rng = rng

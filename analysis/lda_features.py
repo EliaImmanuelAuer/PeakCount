@@ -18,6 +18,7 @@ from model import NUM_SAMPLES, PeakCNN  # noqa: E402
 from plot import AXIS, GRIDLINE, RC, SURFACE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY  # noqa: E402
 warnings.filterwarnings("ignore")
 data.WARP, data.MIN_KNOT_DISTANCE = "cubic", 0.05
+data.MIN_DISTANCE_AFTER_WARP = False  # the models shown were trained with the distance before warping
 N = 51_200
 dev = torch_directml.device()
 cfg = json.loads((run / "config.json").read_text())

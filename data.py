@@ -34,18 +34,30 @@ They keep every peak and valley, so the label stays correct. WARP selects the fa
   intervals and interpolated linearly, so it is strictly increasing with w(0) = 0, w(1) = 1.
 
 Neighbouring knots (the edges included) keep a horizontal and a vertical distance of at
-least MIN_KNOT_DISTANCE (before warping), drawn without rejection: the distribution is the
-uniform one above conditioned on these distances, i.e. exactly what rejection sampling would
-give. Horizontally, k sorted uniform points in [0, 1 - (k+1) d] are shifted by d, 2d, ..., kd.
+least MIN_KNOT_DISTANCE. With MIN_DISTANCE_AFTER_WARP = True (default), the distances are
+measured after warping, where the network sees them: horizontally between the knots'
+positions in x, pre^-1(knot_x), and vertically between their values post(knot_y). This uses
+rejection sampling: all parameters of the function (knot positions, knot values, both warps)
+are drawn as without a minimum distance and redrawn until the distances hold; the class and
+the extrema pattern stay. The result is the plain distribution conditioned on the distances,
+so warps that squeeze strongly become rarer. Positions in x need the inverse of the
+precomposition warp: closed form for the quadratic warp, linear interpolation for the
+Shavgulidze warp (exact, as that warp is piecewise linear), and for the cubic warp a
+4097-point grid that brackets each knot, refined by bisection only when the bracket can't
+decide whether a gap reaches the minimum.
+
+With MIN_DISTANCE_AFTER_WARP = False (runs from 2026-11-25 to 2026-11-29), the distances are
+measured before warping and drawn without rejection: the distribution is the uniform one
+conditioned on these distances, i.e. exactly what rejection sampling would give.
+Horizontally, k sorted uniform points in [0, 1 - (k+1) d] are shifted by d, 2d, ..., kd.
 Vertically, peak and valley bands are 1/3 apart, so only pairs with an edge can be too close:
 two edges (monotone pattern) are drawn by sort-and-shift; an edge next to a peak from the band
 rectangle minus its forbidden corner; for patterns P and V (both edges next to the same knot)
 the knot comes from its exact marginal and both edges from their allowed interval. Valleys
-reuse the peak samplers mirrored at y = 1/2. With MIN_KNOT_DISTANCE = 0, the generator
-reproduces the functions of all runs before 2026-11-25 (no minimum distance).
-
-The warping can still squeeze knots together, so a peak can occasionally be invisible on the
-sample grid; the label is still the intended class.
+reuse the peak samplers mirrored at y = 1/2. The warping can then still squeeze knots
+together, down to a rise of a few thousandths, or make a peak invisible on the sample grid;
+the label is still the intended class. With MIN_KNOT_DISTANCE = 0, the generator reproduces
+the functions of all runs before 2026-11-25 (no minimum distance).
 """
 
 from typing import NamedTuple
@@ -63,8 +75,12 @@ SHAVGULIDZE_GRID = 2048   # trapezoidal intervals for the integral of e^xi
 # numbers per warp: (c,), (alpha, beta) or the Karhunen-Loeve coefficients (c_1, ..., c_K)
 WARP_PARAMS = {"quadratic": 1, "cubic": 2, "shavgulidze": SHAVGULIDZE_TERMS}
 
-# Minimum horizontal and vertical distance of neighbouring knots, edges included (0 = none).
+# Minimum horizontal and vertical distance of neighbouring knots, edges included (0 = none),
+# measured after warping (rejection sampling) or, with False, before warping (exact sampler).
 MIN_KNOT_DISTANCE = 0.05
+MIN_DISTANCE_AFTER_WARP = True
+MAX_REJECTIONS = 100_000  # attempts per function before giving up (only a safeguard)
+_BRACKET_GRID = np.linspace(0.0, 1.0, 4097)  # x grid that brackets cubic-warp inverses
 
 # Areas of the pieces of the admissible (alpha, beta) region of the cubic warp.
 KITE_HALF_AREA = 3.0                      # triangles (0,0),(3,0),(2,2) and (0,0),(2,2),(0,3)
@@ -122,6 +138,44 @@ def warp(x: np.ndarray, params: tuple[float, ...]) -> np.ndarray:
     alpha, beta = params
     a, b = alpha + beta - 2.0, 3.0 - 2.0 * alpha - beta
     return x * (alpha + x * (b + x * a))
+
+
+def unwarp(u: np.ndarray, params: tuple[float, ...]) -> np.ndarray:
+    """The inverse of warp: x in [0, 1] with warp(x, params) = u (all warps are strictly increasing)."""
+    u = np.asarray(u, dtype=np.float64)
+    if len(params) > 2:  # piecewise linear on its grid, so interpolation inverts it exactly
+        t, w = shavgulidze_grid(params)
+        return np.interp(u, w, t)
+    if len(params) == 1:  # c x^2 + (1 - c) x - u = 0, in the cancellation-free form
+        (c,) = params
+        denom = (1.0 - c) + np.sqrt((1.0 - c) ** 2 + 4.0 * c * u)
+        return np.where(denom > 0.0, 2.0 * u / np.where(denom > 0.0, denom, 1.0), 0.0)
+    lo, hi = np.zeros_like(u), np.ones_like(u)
+    for _ in range(60):  # bisection; the cubic warp's slope can touch 0, which rules out plain Newton
+        mid = (lo + hi) / 2.0
+        below = warp(mid, params) < u
+        lo, hi = np.where(below, mid, lo), np.where(below, hi, mid)
+    return (lo + hi) / 2.0
+
+
+def _positions_apart(knot_x: np.ndarray, pre: tuple, d: float) -> bool:
+    """Whether neighbouring knots are at least d apart in x, i.e. after the precomposition warp.
+    (Python floats instead of numpy for the few knots: this runs for every rejection-sampling attempt.)"""
+    if len(pre) != 2:  # quadratic and Shavgulidze warps have a cheap exact inverse
+        x = unwarp(knot_x, pre).tolist()
+        return all(b - a >= d for a, b in zip(x, x[1:]))
+    w = warp(_BRACKET_GRID, pre)
+    last = len(_BRACKET_GRID) - 1
+    j = [min(max(i, 1), last) for i in np.searchsorted(w, knot_x[1:-1], side="left").tolist()]  # w[j-1] < u <= w[j]
+    step = 1.0 / last  # a power of two, so i * step equals _BRACKET_GRID[i] exactly
+    lo = [0.0] + [(i - 1) * step for i in j] + [1.0]  # the x of each knot lies in [lo, hi]
+    hi = [0.0] + [i * step for i in j] + [1.0]
+    if any(h - l < d for l, h in zip(lo[:-1], hi[1:])):  # even the widest possible gap is too small
+        return False
+    if all(l - h >= d for h, l in zip(hi[:-1], lo[1:])):  # even the narrowest possible gaps are wide enough
+        return True
+    x = unwarp(knot_x, pre).tolist()
+    return all(b - a >= d for a, b in zip(x, x[1:]))
 
 
 def sample_cubic_warp(rng: np.random.Generator) -> tuple[float, float]:
@@ -223,27 +277,62 @@ def _knot_values(pattern: str, d: float, rng: np.random.Generator) -> np.ndarray
     return y
 
 
+def _sample_warps(rng: np.random.Generator) -> tuple[tuple, tuple]:
+    """The precomposition and postcomposition warps of one function."""
+    if WARP == "quadratic":  # both parameters in one call, as in all runs before the cubic warp
+        g, h = rng.uniform(-1.0, 1.0, 2)
+        return (float(g),), (float(h),)
+    return sample_warp(rng), sample_warp(rng)
+
+
+_BAND_CACHE: dict = {}
+
+
+def _bands(pattern: str) -> tuple[np.ndarray, np.ndarray]:
+    """Lower and upper ends of the value bands of a pattern's knots, edges included."""
+    if pattern not in _BAND_CACHE:
+        bands = [EDGE_BAND] + [PEAK_BAND if c == "P" else VALLEY_BAND for c in pattern] + [EDGE_BAND]
+        _BAND_CACHE[pattern] = np.array([b[0] for b in bands]), np.array([b[1] for b in bands])
+    return _BAND_CACHE[pattern]
+
+
+def _sample_plain(pattern: str, rng: np.random.Generator) -> FunctionParams:
+    """Parameters without a minimum distance: the original sampling, draw for draw (one vectorized
+    uniform call per knot set draws the same numbers as one call per knot)."""
+    interior_x = np.sort(rng.uniform(0.0, 1.0, len(pattern)))
+    knot_x = np.concatenate(([0.0], interior_x, [1.0]))
+    knot_y = rng.uniform(*_bands(pattern))
+    pre, post = _sample_warps(rng)
+    return FunctionParams(pattern, knot_x, knot_y, pre, post)
+
+
+def distances_after_warp_ok(params: FunctionParams, d: float) -> bool:
+    """Whether neighbouring knots are at least d apart in x and in value after warping."""
+    values = warp(params.knot_y, params.post).tolist()
+    if any(abs(b - a) < d for a, b in zip(values, values[1:])):
+        return False
+    return _positions_apart(params.knot_x, params.pre, d)
+
+
 def sample_params(pattern: str, rng: np.random.Generator) -> FunctionParams:
     """Draw the random parameters of one function with the given interior extrema pattern."""
     d = MIN_KNOT_DISTANCE
     k = len(pattern)
     if not 0.0 <= d < 1.0 / 6.0:  # 6 gaps for the longest pattern; edge pairs need d < 1/3
         raise ValueError(f"MIN_KNOT_DISTANCE must be in [0, 1/6), got {d}")
-    if d == 0.0:  # the original sampling, draw for draw
-        interior_x = np.sort(rng.uniform(0.0, 1.0, k))
-        knot_x = np.concatenate(([0.0], interior_x, [1.0]))
-        bands = [EDGE_BAND] + [PEAK_BAND if c == "P" else VALLEY_BAND for c in pattern] + [EDGE_BAND]
-        knot_y = np.array([rng.uniform(lo, hi) for lo, hi in bands])
-    else:
-        interior_x = np.sort(rng.uniform(0.0, 1.0 - (k + 1) * d, k)) + d * np.arange(1, k + 1)
-        knot_x = np.concatenate(([0.0], interior_x, [1.0]))
-        knot_y = _knot_values(pattern, d, rng)
-
-    if WARP == "quadratic":  # both parameters in one call, as in all runs before the cubic warp
-        g, h = rng.uniform(-1.0, 1.0, 2)
-        pre, post = (float(g),), (float(h),)
-    else:
-        pre, post = sample_warp(rng), sample_warp(rng)
+    if d == 0.0:
+        return _sample_plain(pattern, rng)
+    if MIN_DISTANCE_AFTER_WARP:  # rejection sampling on the distances after warping
+        for _ in range(MAX_REJECTIONS):
+            params = _sample_plain(pattern, rng)
+            if distances_after_warp_ok(params, d):
+                return params
+        raise RuntimeError(f"no parameters for pattern {pattern!r} with knot distances >= {d} after "
+                           f"warping in {MAX_REJECTIONS} attempts")
+    interior_x = np.sort(rng.uniform(0.0, 1.0 - (k + 1) * d, k)) + d * np.arange(1, k + 1)
+    knot_x = np.concatenate(([0.0], interior_x, [1.0]))
+    knot_y = _knot_values(pattern, d, rng)
+    pre, post = _sample_warps(rng)
     return FunctionParams(pattern, knot_x, knot_y, pre, post)
 
 

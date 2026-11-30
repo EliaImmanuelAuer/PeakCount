@@ -18,6 +18,7 @@ from model import NUM_SAMPLES, PeakCNN  # noqa: E402
 from plot import AXIS, RC, SURFACE, TEXT_PRIMARY, TEXT_SECONDARY  # noqa: E402
 warnings.filterwarnings("ignore")
 data.WARP, data.MIN_KNOT_DISTANCE = "cubic", 0.05
+data.MIN_DISTANCE_AFTER_WARP = False  # the models shown were trained with the distance before warping
 N, SEED = 51_200, 12345
 f, y = data.generate_batch(N, NUM_SAMPLES, np.random.default_rng(SEED))
 rng = np.random.default_rng(SEED)

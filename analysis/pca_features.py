@@ -24,6 +24,7 @@ from plot import AXIS, GRIDLINE, RC, RUN_COLORS, SURFACE, TEXT_MUTED, TEXT_PRIMA
 
 warnings.filterwarnings("ignore")
 data.WARP, data.MIN_KNOT_DISTANCE = "cubic", 0.05
+data.MIN_DISTANCE_AFTER_WARP = False  # the models shown were trained with the distance before warping
 N, SEED = 51_200, 12345
 functions, labels = data.generate_batch(N, NUM_SAMPLES, np.random.default_rng(SEED))
 rng = np.random.default_rng(SEED)  # patterns, in generate_batch's draw order

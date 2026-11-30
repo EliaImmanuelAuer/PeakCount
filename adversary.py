@@ -74,6 +74,9 @@ class AdversarialTuples:
                  copies: int = 1):
         if data.WARP == "shavgulidze":
             raise ValueError("the adversarial tuples do not support WARP = 'shavgulidze' yet")
+        if data.MIN_KNOT_DISTANCE > 0 and data.MIN_DISTANCE_AFTER_WARP:
+            raise ValueError("the adversarial tuples support the minimum knot distance only before "
+                             "warping; set data.MIN_DISTANCE_AFTER_WARP = False")
         variants = VARIANTS * copies
         n = len(variants)
         self.warp = data.WARP
