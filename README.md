@@ -206,8 +206,9 @@ runs/<date>_<time>/
               shavgulidze_terms, num_samples,
               channels, loss, focal_gamma, ohem_pool, sampler,
               pool_factor, predictor_lr, adversary_lr, eval_functions,
-              fixed_eval_functions, fixed_eval_seed, batch_scores)
+              fixed_eval_functions, fixed_eval_seed, batch_scores, checkpoint_every)
   model.pt    weights (state_dict), overwritten after every epoch
+  model_epoch0100.pt, ...  copies of the weights every CHECKPOINT_EVERY epochs (if set)
   log.csv     one row per epoch
   chart.png   drawn after the last epoch
   tuples.csv  adversarial sampler only: the tuples after every epoch

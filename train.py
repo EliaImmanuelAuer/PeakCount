@@ -62,6 +62,9 @@ FIXED_EVAL_VERSIONS = ("x", "y", "z")  # schedule_free_adamw: which weight versi
 # the model's weights. The extra forward passes for x and z are included in "seconds" (on the UHD 620
 # about 8 s per 200-step epoch), so "seconds" is then not comparable with runs without BATCH_SCORES.
 BATCH_SCORES = False
+# If set, the saved weights (x for schedule_free_adamw) are also kept every CHECKPOINT_EVERY epochs as
+# model_epoch0100.pt, model_epoch0200.pt, ... in the run folder. None = only model.pt (the last epoch).
+CHECKPOINT_EVERY = None
 PROJECT_DIR = Path(__file__).resolve().parent
 # Each run gets runs/<date>_<time>/ with config.json, model.pt, log.csv and chart.png.
 RUNS_DIR = PROJECT_DIR / "runs"
@@ -173,6 +176,7 @@ def main() -> None:
         "fixed_eval_seed": FIXED_EVAL_SEED if FIXED_EVAL_FUNCTIONS is not None else None,
         "fixed_eval_versions": fixed_versions if schedule_free and FIXED_EVAL_FUNCTIONS is not None else None,
         "batch_scores": BATCH_SCORES,
+        "checkpoint_every": CHECKPOINT_EVERY,
     }
     (run_dir / "config.json").write_text(json.dumps(config, indent=2) + "\n")
 
@@ -271,6 +275,8 @@ def main() -> None:
 
             state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
             torch.save(state, model_path)
+            if CHECKPOINT_EVERY and epoch % CHECKPOINT_EVERY == 0:
+                torch.save(state, run_dir / f"model_epoch{epoch:04d}.pt")
             if schedule_free:
                 optimizer.train()
 
