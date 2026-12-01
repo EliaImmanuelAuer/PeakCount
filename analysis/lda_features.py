@@ -16,14 +16,11 @@ sys.path.insert(0, str(project))
 import data  # noqa: E402
 from model import NUM_SAMPLES, PeakCNN  # noqa: E402
 from plot import AXIS, GRIDLINE, RC, SURFACE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY  # noqa: E402
+import runconfig  # noqa: E402
 warnings.filterwarnings("ignore")
-data.WARP, data.MIN_KNOT_DISTANCE = "cubic", 0.05
-data.MIN_DISTANCE_AFTER_WARP = False  # the models shown were trained with the distance before warping
+cfg, model_desc, data_desc = runconfig.load(run)  # functions from the run's own training distribution
 N = 51_200
 dev = torch_directml.device()
-cfg = json.loads((run / "config.json").read_text())
-OPTIMIZER_NAMES = {"adam": "Adam", "adam_amsgrad": "AMSGrad", "schedule_free_adamw": "Schedule-Free AdamW", "sgd": "SGD"}
-optimizer = OPTIMIZER_NAMES.get(cfg["optimizer"], cfg["optimizer"])
 model = PeakCNN(NUM_SAMPLES, cfg["channels"])
 model.load_state_dict(torch.load(run / "model.pt", weights_only=True))
 model.to(dev).eval()
@@ -108,10 +105,10 @@ with rc_context(RC):
         text.set_color(TEXT_PRIMARY if heading else TEXT_SECONDARY)
         if heading:
             text.set_fontweight("semibold")
-    fig.suptitle(f"LDA of the 32 features of the cubic-warp model ({optimizer}, {cfg['epochs']} epochs)", x=0.08, y=0.965, ha="left", fontsize=13,
+    fig.suptitle(f"LDA of the 32 features of the {data.WARP}-warp model ({model_desc})", x=0.08, y=0.965, ha="left", fontsize=13,
                  fontweight="semibold", color=TEXT_PRIMARY)
     fig.text(0.08, 0.925, "directions fitted on 51,200 functions (seed 54321), shown for the 51,200 test functions "
-             f"(seed 12345, cubic warp, minimum distance 0.05) · run {run.name} · colour: true peak count, "
+             f"(seed 12345, {data_desc}) · run {run.name} · colour: true peak count, "
              "shade: pattern", ha="left", fontsize=9, color=TEXT_SECONDARY)
     fig.subplots_adjust(left=0.08, right=0.8, top=0.88, bottom=0.08)
     fig.savefig(out, facecolor=SURFACE, bbox_inches="tight", pad_inches=0.25)

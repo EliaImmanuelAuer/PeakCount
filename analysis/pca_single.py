@@ -47,9 +47,12 @@ with rc_context(RC):
         text.set_color(TEXT_PRIMARY if h.get_marker() in (None, "None", "") else TEXT_SECONDARY)
         if h.get_marker() in (None, "None", ""):
             text.set_fontweight("semibold")
-    fig.suptitle(f"PCA of the 32 features of the cubic-warp model ({d['title_model']})", x=0.08, y=0.965, ha="left", fontsize=13,
+    # npz files from before the data description was stored: cubic warp, distance before warping
+    warp = d["warp"] if "warp" in d else "cubic"
+    data_desc = d["data_desc"] if "data_desc" in d else "cubic warp, distance 0.05 before warping"
+    fig.suptitle(f"PCA of the 32 features of the {warp}-warp model ({d['title_model']})", x=0.08, y=0.965, ha="left", fontsize=13,
                  fontweight="semibold", color=TEXT_PRIMARY)
-    fig.text(0.08, 0.925, "51,200 test functions (seed 12345, cubic warp, minimum knot distance 0.05) · run "
+    fig.text(0.08, 0.925, f"51,200 test functions (seed 12345, {data_desc}) · run "
              f"{d['run']} · colour: true peak count, shade: pattern · random drawing order",
              ha="left", fontsize=9, color=TEXT_SECONDARY)
     fig.subplots_adjust(left=0.08, right=0.8, top=0.88, bottom=0.08)
