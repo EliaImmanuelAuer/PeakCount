@@ -983,19 +983,28 @@ decimals, so the last values step in units of 1e-6. Runs:
 
 ## Feature visualizations
 
-Projections of the 32 features of 600-epoch cubic-warp models: the output of
-the conv stack, i.e. the input of the final linear layer, for the 51,200 cubic
-test functions (seed 12345, minimum knot distance 0.05). Images of the Adam
-model ([`runs/2026-11-25_03-00-28/`](runs/2026-11-25_03-00-28/), 99.748% on
-this test set) are in [`features/adam/`](features/adam/), those of the
-Schedule-Free AdamW model
-([`runs/2026-11-26_03-17-17/`](runs/2026-11-26_03-17-17/), 99.953%) in
-[`features/schedule_free/`](features/schedule_free/) under the same names. Colours: blue / green / red for 0 / 1 / 2
-true peaks, shades for the patterns within a class. The scripts are in
+Projections of the 32 features of four cubic-warp models: the output of the
+conv stack, i.e. the input of the final linear layer, for 51,200 test functions
+(seed 12345). Each model is shown on the test set of its own training rule
+([`analysis/runconfig.py`](analysis/runconfig.py) reads the warp and the
+minimum distance from the run's `config.json`):
+
+| Folder | Model | Test set | Accuracy | Dead channels |
+|---|---|---|---|---|
+| [`features/adam/`](features/adam/) | Adam, 600 epochs ([`runs/2026-11-25_03-00-28/`](runs/2026-11-25_03-00-28/)) | distance 0.05 before warping | 99.748% | 5 |
+| [`features/schedule_free/`](features/schedule_free/) | Schedule-Free AdamW, 600 epochs ([`runs/2026-11-26_03-17-17/`](runs/2026-11-26_03-17-17/)) | before warping | 99.953% | 4 |
+| [`features/schedule_free_2400/`](features/schedule_free_2400/) | Schedule-Free AdamW, 2400 epochs ([`runs/2026-11-29_11-38-36/`](runs/2026-11-29_11-38-36/)) | before warping | 99.977% | 3 |
+| [`features/after_warp/`](features/after_warp/) | Schedule-Free AdamW, 1200 epochs, distance after warping ([`runs/2026-11-30_20-21-39/`](runs/2026-11-30_20-21-39/)) | distance 0.05 after warping | 100.000% | 2 |
+
+The images have the same names in every folder. Colours: blue / green / red for
+0 / 1 / 2 true peaks, shades for the patterns within a class. The scripts are in
 [`analysis/`](analysis/) and are run from the project folder, e.g.
 `python analysis/pca_features.py . runs/2026-11-25_03-00-28 features/adam/pca_panels.png`.
-5 (Adam) and 4 (Schedule-Free) of the 32 channels are 0 for every test
-function (dead ReLU channels).
+Dead channels are 0 for every test function (dead ReLU channels). The numbers
+for the 2400-epoch and the after-warp model were computed with a newer
+statistics script; on the Adam model it reproduces the numbers below exactly,
+except the nearest-neighbour shares, which differ by up to 0.4 percentage
+points.
 
 ### PCA
 
@@ -1027,6 +1036,25 @@ Schedule-Free model ([`features/schedule_free/pca.png`](features/schedule_free/p
 - PC2 still encodes the position of a single peak, but more weakly
   (correlation +0.64 instead of +0.86).
 
+Schedule-Free model, 2400 epochs ([`features/schedule_free_2400/pca.png`](features/schedule_free_2400/pca.png)):
+
+- The variance is much less concentrated: PC1 35.2%, PC2 15.0%; 10
+  components cover 90%.
+- PC1 still orders the classes (means 71.7 / 0.9 / −74.1; the sign of a
+  principal component is arbitrary), but correlates less with the rise of a
+  single peak (−0.46). PC2 encodes its position (+0.81).
+- The two-peak functions spread far to the negative end of PC1, with a dense
+  band along PC2 ≈ 0.
+
+After-warp model ([`features/after_warp/pca.png`](features/after_warp/pca.png)):
+
+- PC1 59.0%, PC2 9.5%; 8 components cover 90%.
+- The no-peak functions collapse into one tight blob at the positive end of
+  PC1, right next to the one-peak functions (class means on PC1 54.9 / 6.5 /
+  −62.6).
+- Correlation of PC1 with the rise of a single peak −0.46, of PC2 with its
+  position −0.77.
+
 ### LDA
 
 [`features/adam/lda.png`](features/adam/lda.png), from `analysis/lda_features.py`. The
@@ -1057,6 +1085,23 @@ Schedule-Free model ([`features/schedule_free/lda.png`](features/schedule_free/l
   view with equal class covariances; presumably the model's own 32-D linear
   layer uses directions or cluster shapes that LDA's assumptions miss.
 
+Schedule-Free model, 2400 epochs ([`features/schedule_free_2400/lda.png`](features/schedule_free_2400/lda.png),
+29 live channels):
+
+- The same V shape, mirrored (clusters at (−3.2, 1.7), (−1.4, −2.2) and
+  (4.6, 0.5) for 0 / 1 / 2 peaks); LD1 carries 81% of the separation.
+- Nearest class centre in this plane: 99.72%, the best of the four models.
+
+After-warp model ([`features/after_warp/lda.png`](features/after_warp/lda.png),
+30 live channels):
+
+- Clusters at (3.7, 2.0), (1.4, −2.7) and (−5.1, 0.7); LD1 carries 78% of
+  the separation. The two-peak cluster lies far from the others, but the
+  no-peak and the one-peak clusters touch at their tips: the monotone
+  functions sit next to the one-peak cluster, the V functions further out.
+- Nearest class centre in this plane: only 98.96%, the lowest of the four,
+  although the model itself makes no error on this test set.
+
 ### UMAP
 
 [`features/adam/umap.png`](features/adam/umap.png), from `analysis/umap_features.py`
@@ -1086,6 +1131,22 @@ Schedule-Free model ([`features/schedule_free/umap.png`](features/schedule_free/
   36.8% in the layout.
 - 20 of its 24 errors lie among functions of the class it predicted.
 
+Schedule-Free model, 2400 epochs ([`features/schedule_free_2400/umap.png`](features/schedule_free_2400/umap.png)):
+
+- Three separate islands; monotone and V functions lie in clearly separate
+  halves of the no-peak island.
+- Same pattern among the 15 nearest neighbours: 93.3% / 62.7% / 42.1% in the
+  32-D features, 88.7% / 50.4% / 36.8% in the layout.
+- 10 of its 12 errors lie among functions of the class it predicted.
+
+After-warp model ([`features/after_warp/umap.png`](features/after_warp/umap.png)):
+
+- Three separate islands. The two-peak island breaks into lobes by pattern:
+  the two-peak patterns are the most sorted of all four models (same pattern
+  among the 15 nearest neighbours 95.3% / 61.1% / 52.2% in the 32-D features,
+  88.2% / 50.6% / 46.1% in the layout).
+- No errors to place.
+
 ### t-SNE
 
 [`features/adam/tsne_10k.png`](features/adam/tsne_10k.png), from
@@ -1114,6 +1175,22 @@ same 10,000 functions, 2.4 min):
   sorted than in the Adam model.
 - Only 4 of its errors fall into the subset; 3 of them lie among functions of
   the predicted class.
+
+Schedule-Free model, 2400 epochs ([`features/schedule_free_2400/tsne_10k.png`](features/schedule_free_2400/tsne_10k.png),
+same 10,000 positions in its test set, 1.2 min):
+
+- The same three clusters; same pattern among the 15 nearest neighbours
+  89.5% / 55.1% / 38.3% in the 32-D features of the subset, 88.1% / 50.7% /
+  37.3% in the layout.
+- 2 of its errors fall into the subset, both among functions of the predicted
+  class.
+
+After-warp model ([`features/after_warp/tsne_10k.png`](features/after_warp/tsne_10k.png),
+1.1 min):
+
+- Three clusters; same pattern among the 15 nearest neighbours 90.9% /
+  54.7% / 49.0% in the features, 89.0% / 50.5% / 47.7% in the layout, again
+  with the two-peak patterns the most sorted.
 
 ## License
 
