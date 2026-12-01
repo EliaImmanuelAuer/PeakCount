@@ -361,6 +361,14 @@ minimum knot distance 0.05) and makes no error on the quadratic test set. See
 The 600-epoch model before it had 0.0469% (24 errors); see
 [600 epochs with Schedule-Free AdamW](#600-epochs-with-schedule-free-adamw-quadratic-vs-cubic-warp).
 
+**With the minimum distance after warping** (the default since 2026-11-30, an
+easier task), the 1200-epoch Schedule-Free model
+([`runs/2026-11-30_20-21-39/`](runs/2026-11-30_20-21-39/)) makes no error on
+the after-warp cubic and quadratic test sets. On the before-warp cubic test set
+it makes 3.53% errors, all on functions whose knots are closer than 0.05 after
+warping, which it never saw in training. See
+[1200 epochs with the minimum distance after warping](#1200-epochs-with-the-minimum-distance-after-warping).
+
 The first full training run (50 epochs on the UHD 620, about 9.5 minutes)
 reached a training accuracy of 98.20% in its last epoch, and 99.42% at best.
 See [`runs/2026-11-22_16-49-44/`](runs/2026-11-22_16-49-44/). That run used
@@ -898,6 +906,80 @@ Runs:
 [`runs/2026-11-29_11-38-36/`](runs/2026-11-29_11-38-36/) (2400 epochs),
 [`runs/2026-11-26_03-17-17/`](runs/2026-11-26_03-17-17/) (600 epochs),
 [`runs/2026-11-25_03-00-28/`](runs/2026-11-25_03-00-28/) (Adam).
+
+### 1200 epochs with the minimum distance after warping
+
+One run of 1200 epochs with Schedule-Free AdamW (lr 2.5e-3, warmup over 5% of
+the steps = 60 epochs), cubic warp and the minimum knot distance 0.05 enforced
+after warping (`MIN_DISTANCE_AFTER_WARP = True`, see
+[Training data](#training-data)). After every epoch, x was scored on a fixed set
+of 12,800 functions from the same generator (seed 2026; not the fixed set of the
+earlier runs), and x was kept every 100 epochs (`CHECKPOINT_EVERY = 100`). The
+run took 6.4 hours (18.2 s per epoch instead of about 11 s, because of the
+rejection sampling).
+
+All models on four test sets of 51,200 functions (seed 12345, minimum distance
+0.05 after or before warping), loss and error (misclassified functions):
+
+| Test set | After-warp model, 1200 epochs | SF x, 2400 epochs (before) | SF x, 600 epochs (before) | Adam, 600 epochs (before) |
+|---|---|---|---|---|
+| Cubic, after warping | 0.000021, **0.0000% (0)** | 0.000060, 0.0020% (1) | 0.000378, 0.0137% (7) | 0.002069, 0.0586% (30) |
+| Quadratic, after warping | 0.000001, 0.0000% (0) | 0.000004, 0.0000% (0) | 0.000023, 0.0000% (0) | 0.000330, 0.0078% (4) |
+| Cubic, before warping | 0.585, 3.5293% (1,807) | 0.000652, 0.0234% (12) | 0.001581, 0.0469% (24) | 0.008884, 0.2520% (129) |
+| Quadratic, before warping | 0.0448, 0.2852% (146) | 0.000004, 0.0000% (0) | 0.000026, 0.0000% (0) | 0.000307, 0.0059% (3) |
+
+The before-warp test sets split into functions that also satisfy the
+after-warp rule and functions that break it (their knots are closer than 0.05
+after warping):
+
+| Before-warp test set | Satisfy the after-warp rule | After-warp model | SF 2400 | Break it | After-warp model | SF 2400 |
+|---|---|---|---|---|---|---|
+| Cubic | 33,134 (64.7%) | 0 errors | 3 | 18,066 | 1,807 (10.0%) | 9 (0.05%) |
+| Quadratic | 45,635 (89.1%) | 0 errors | 0 | 5,565 | 146 (2.6%) | 0 |
+
+Errors of the checkpoints (x every 100 epochs; epoch 1200 is the final model):
+
+| Epoch | 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900 | 1000 | 1100 | 1200 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Cubic, after warping | 17 | 2 | 1 | 0 | 0 | 0 | 2 | 3 | 2 | 0 | 0 | 0 |
+| Quadratic, after warping | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Cubic, before warping | 2,307 | 1,847 | 1,787 | 1,855 | 1,823 | 1,813 | 1,777 | 1,804 | 1,777 | 1,838 | 1,822 | 1,807 |
+| Quadratic, before warping | 227 | 145 | 133 | 156 | 152 | 147 | 140 | 140 | 146 | 151 | 151 | 146 |
+
+- **The model solves its own task.** It makes no error on either after-warp
+  test set. On its fixed set, 944 of the 1200 epochs were error-free (the first
+  at epoch 143, every epoch after epoch 625), and the loss kept falling to
+  about 2e-6 instead of levelling off between 2e-4 and 1e-3 like the
+  before-warp run.
+- **It learns much faster.** On its fixed set x had 83 / 6 / 0 errors after
+  epochs 50 / 100 / 200; the before-warp run had 760 / 116 / 17 on its own
+  (harder) fixed set.
+- **But it fails on squeezed functions it never saw.** On the before-warp cubic
+  test set it makes 1,807 errors (3.53%), all among the 35% of functions whose
+  knots are closer than 0.05 after warping, and none among the rest. The closer
+  the knots, the more errors: 1.6% of the functions with a smallest gap of
+  0.035–0.05, 15% with 0.02–0.035, 22% below 0.02. Almost all errors are missed
+  peaks (787 within 8 samples of an edge, 227 low peaks, 779 other). The
+  checkpoints show no trend: from epoch 200 on, each makes 1,777–1,855 errors on
+  this set.
+- **The before-warp models cover the after-warp task too.** Trained on the
+  harder distribution, the 2400-epoch model makes 1 error on the after-warp
+  cubic test set (McNemar against the after-warp model z = +1.00, not
+  significant), the 600-epoch Schedule-Free model 7 (z = +2.65) and Adam 30
+  (z = +5.48). Training on the easier distribution doesn't carry over in the
+  other direction.
+- On the after-warp test sets, the strict count of sample maxima differs from
+  the label for 15 (cubic) and 11 (quadratic) functions; the after-warp model
+  classifies all of them correctly.
+
+Chart: [`comparisons/min_distance_after_warp.png`](comparisons/min_distance_after_warp.png),
+fixed-set loss (left) and error rate (right) of x of this run and of the
+before-warp 2400-epoch run, each on its own fixed set. Epochs without an error
+are drawn as one error (0.0078%), so the after-warp curve lies on that line from
+epoch 626 on although it has no errors there. The logged losses have six
+decimals, so the last values step in units of 1e-6. Runs:
+[`runs/2026-11-30_20-21-39/`](runs/2026-11-30_20-21-39/) (after warping),
+[`runs/2026-11-29_11-38-36/`](runs/2026-11-29_11-38-36/) (before warping).
 
 ## Feature visualizations
 
